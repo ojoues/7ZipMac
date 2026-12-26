@@ -519,6 +519,7 @@ final class AppState: ObservableObject {
 
     // Quick service mode (Finder Quick Actions): run op immediately with progress UI
     @Published var isQuickMode = false
+    @Published var isQuickAddMode = false   // standalone "Add to Archive" window (no main window behind)
     private struct QuickItem { var args: [String]; var title: String; var cwd: URL? = nil; var cleanupOnFail: URL? = nil }
     private var quickQueue: [QuickItem] = []
     private var currentQuickCleanup: URL? = nil
@@ -531,13 +532,15 @@ final class AppState: ObservableObject {
         let rawArgs = Array(CommandLine.arguments.dropFirst())
         var fileArgs: [String] = []
         var quickOp: String? = nil
-        if let idx = rawArgs.firstIndex(where: { $0.hasPrefix("--quick-compress") || $0 == "--quick-extract" || $0 == "--quick-test" }) {
+        if let idx = rawArgs.firstIndex(where: { $0.hasPrefix("--quick-compress") || $0 == "--quick-extract" || $0 == "--quick-test" || $0 == "--quick-add" }) {
             let a = rawArgs[idx]
             if a.hasPrefix("--quick-compress") {
                 let fmt = a.split(separator: "=", maxSplits: 1).last.map(String.init) ?? "7z"
                 quickOp = "compress:\(fmt.isEmpty ? "7z" : fmt)"
             } else if a == "--quick-extract" {
                 quickOp = "extract"
+            } else if a == "--quick-add" {
+                quickOp = "add"
             } else {
                 quickOp = "test"
             }
@@ -552,8 +555,17 @@ final class AppState: ObservableObject {
         if !urls.isEmpty {
             if let op = quickOp {
                 isQuickMode = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                    self?.startQuickOperation(op, files: urls)
+                if op == "add" {
+                    // Standalone Add dialog from the very first frame (no main window flash)
+                    currentPath = urls[0].deletingLastPathComponent()
+                    load()
+                    prepareAdd(files: urls)
+                    isQuickAddMode = true
+                    runner.standaloneProgress = true
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        self?.startQuickOperation(op, files: urls)
+                    }
                 }
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
@@ -705,8 +717,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    func openAdd(files: [URL]? = nil) {
-        let files = files ?? selectedURLs()
+    func prepareAdd(files: [URL]) {
         guard !files.isEmpty else { return }
         addFiles = files
         // default archive name next to first selection / in current folder
@@ -721,7 +732,21 @@ final class AppState: ObservableObject {
         opts.archivePath = dir.appendingPathComponent(base + ".7z").path
         opts.format = "7z"; opts.method = "LZMA2"; opts.dictionarySize = "32m"
         addOpts = opts
+    }
+
+    func openAdd(files: [URL]? = nil) {
+        let files = files ?? selectedURLs()
+        guard !files.isEmpty else { return }
+        prepareAdd(files: files)
         showAdd = true
+    }
+
+    /// Standalone Add (service): switch the same window to the progress view.
+    func beginStandaloneAdd() {
+        guard !addOpts.archivePath.isEmpty, addOpts.passwordsMatch else { return }
+        isQuickAddMode = false
+        runner.standaloneProgress = true
+        startAdd()
     }
 
     func openExtract(for url: URL? = nil) {
@@ -1139,7 +1164,26 @@ struct MainView: View {
 
     var body: some View {
       Group {
-        if state.isQuickMode {
+        if state.isQuickAddMode {
+            // Service "Add to Archive": standalone dialog window, no main window behind it
+            AddSheet(state: state,
+                     onCancel: { NSApp.terminate(nil) },
+                     onOK: { state.beginStandaloneAdd() })
+                .frame(width: 860, height: 640)
+                .onAppear {
+                    if let window = NSApp.windows.first(where: { $0.isVisible }) ?? NSApp.keyWindow {
+                        let size = NSSize(width: 860, height: 640)
+                        window.contentMinSize = size
+                        window.contentMaxSize = size
+                        if let screen = window.screen {
+                            let vf = screen.visibleFrame
+                            let origin = NSPoint(x: vf.minX + (vf.width - size.width) / 2,
+                                                 y: vf.minY + (vf.height - size.height) / 2)
+                            window.setFrame(NSRect(origin: origin, size: size), display: true)
+                        }
+                    }
+                }
+        } else if state.isQuickMode {
             // Service mode: standalone progress window, no file-manager behind it.
             // Fixed size so there is no oversized empty border around the content.
             ProgressContentView(runner: runner) { NSApp.terminate(nil) }
@@ -1356,6 +1400,8 @@ struct ToolButton: View {
 
 struct AddSheet: View {
     @ObservedObject var state: AppState
+    var onCancel: (() -> Void)? = nil   // standalone (service) mode: terminate instead of dismiss
+    var onOK: (() -> Void)? = nil       // standalone mode: switch window to progress
     @Environment(\.dismiss) var dismiss
 
     var formats = ["7z","zip","tar","gzip","bzip2","xz","wim"]
@@ -1471,8 +1517,8 @@ struct AddSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.escape)
-                Button("OK") { state.startAdd() }
+                Button("Cancel") { if let onCancel { onCancel() } else { dismiss() } }.keyboardShortcut(.escape)
+                Button("OK") { if let onOK { onOK() } else { state.startAdd() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(state.addOpts.archivePath.isEmpty || !state.addOpts.passwordsMatch)
             }

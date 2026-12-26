@@ -35,7 +35,7 @@ case "$n" in *.*) stem=${n%.*};; *) stem="$n";; esac
 SCRIPTS = {
     "7-Zip: Adicionar ao Arquivo...": (
         "public.data",
-        '/usr/bin/open -a "/Applications/7-Zip.app" -- "$@"\n'),
+        '/usr/bin/open -n -a "/Applications/7-Zip.app" --args --quick-add "$@"\n'),
     # Quick ops run inside the app (-n = new instance so --args are honoured even if
     # the app is already running) so the progress window shows elapsed/ETA/pause/cancel.
     "7-Zip: Comprimir para .7z": (

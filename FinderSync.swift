@@ -109,9 +109,11 @@ class FinderSyncExtension: FIFinderSync {
     @objc func addToArchive(_ sender: NSMenuItem) {
         let urls = urls(from: sender)
         guard !urls.isEmpty else { return }
+        // Standalone Add window (no main window): pass files as --quick-add arguments
         let appURL = URL(fileURLWithPath: "/Applications/7-Zip.app")
         let cfg = NSWorkspace.OpenConfiguration()
-        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: cfg) { _, _ in }
+        cfg.arguments = ["--quick-add"] + urls.map { $0.path }
+        NSWorkspace.shared.open(appURL, configuration: cfg) { _, _ in }
     }
 
     @objc func openApp(_ sender: NSMenuItem) {
