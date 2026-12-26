@@ -931,6 +931,20 @@ final class AppState: ObservableObject {
     }
 }
 
+// MARK: - Window centering helper
+
+/// Calls back once with the hosting window when the view enters a window,
+/// used to always open windows centered on screen.
+struct WindowAccessor: NSViewRepresentable {
+    var onWindow: (NSWindow?) -> Void
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in self.onWindow(view?.window) }
+        return view
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
 // MARK: - Settings (language)
 
 struct SettingsView: View {
@@ -964,6 +978,7 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .padding()
+        .background(WindowAccessor { window in window?.center() })
         .onChange(of: language) { _, new in
             UserDefaults.standard.set([new], forKey: "AppleLanguages")
             state.langNeedsRestart = true
@@ -1134,7 +1149,14 @@ struct MainView: View {
                         let size = NSSize(width: 712, height: 484)
                         window.contentMinSize = size
                         window.contentMaxSize = size
-                        window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height), display: true)
+                        if let screen = window.screen {
+                            let vf = screen.visibleFrame
+                            let origin = NSPoint(x: vf.minX + (vf.width - size.width) / 2,
+                                                 y: vf.minY + (vf.height - size.height) / 2)
+                            window.setFrame(NSRect(origin: origin, size: size), display: true)
+                        } else {
+                            window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height), display: true)
+                        }
                     }
                 }
         } else if state.browsingArchive != nil {
@@ -1155,6 +1177,10 @@ struct MainView: View {
       }
         .onChange(of: state.showHidden) { _, _ in state.load() }
         .onOpenURL { url in state.handleOpenURLs([url]) }
+        .background(WindowAccessor { window in
+            guard !state.isQuickMode else { return }   // quick window sizes itself in its own onAppear
+            window?.center()
+        })
         .sheet(isPresented: $state.showAdd) { AddSheet(state: state) }
         // (archive browsing replaces the file list in-window, see body)
         .sheet(isPresented: $state.showExtract) { ExtractSheet(state: state) }
@@ -1358,7 +1384,7 @@ struct AddSheet: View {
                             Text("Update (add newer files)").tag("Update (add newer files)")
                             Text("Fresh (add only new files)").tag("Fresh (add only new files)")
                             Text("Synchronize (delete from archive)").tag("Synchronize (delete from archive)")
-                        }.pickerStyle(.menu).frame(width: 220)
+                        }.pickerStyle(.menu).frame(width: 260)
                     }
                 }.padding(6)
             }
@@ -1368,29 +1394,29 @@ struct AddSheet: View {
                     GridRow {
                         Text("Compression level:")
                         HStack {
-                            Slider(value: Binding(get: { Double(state.addOpts.level) }, set: { state.addOpts.level = Int($0.rounded()) }), in: 0...9, step: 1).frame(width: 180)
-                            Text("\(state.addOpts.level) - \(state.addOpts.levelName)").frame(width: 110, alignment: .leading)
+                            Slider(value: Binding(get: { Double(state.addOpts.level) }, set: { state.addOpts.level = Int($0.rounded()) }), in: 0...9, step: 1).frame(width: 150)
+                            Text("\(state.addOpts.level) - \(state.addOpts.levelName)").frame(width: 95, alignment: .leading)
                         }
                         Text("Compression method:").gridColumnAlignment(.leading)
                         Picker("", selection: $state.addOpts.method) {
                             ForEach(methods(for: state.addOpts.format), id: \.self) { Text($0) }
-                        }.pickerStyle(.menu).frame(width: 150)
+                        }.pickerStyle(.menu).frame(width: 135)
                     }
                     GridRow {
                         Text("Dictionary size:")
                         Picker("", selection: $state.addOpts.dictionarySize) {
                             ForEach(dictSizes(for: state.addOpts.format), id: \.self) { Text($0) }
-                        }.pickerStyle(.menu).frame(width: 120).disabled(state.addOpts.format == "tar" || state.addOpts.format == "gzip" || state.addOpts.format == "bzip2")
+                        }.pickerStyle(.menu).frame(width: 110).disabled(state.addOpts.format == "tar" || state.addOpts.format == "gzip" || state.addOpts.format == "bzip2")
                         Text("Word size:")
                         Picker("", selection: $state.addOpts.wordSize) {
                             ForEach(wordSizes, id: \.self) { Text($0) }
-                        }.pickerStyle(.menu).frame(width: 120).disabled(state.addOpts.method != "LZMA")
+                        }.pickerStyle(.menu).frame(width: 110).disabled(state.addOpts.method != "LZMA")
                     }
                     GridRow {
                         Toggle("Solid block", isOn: $state.addOpts.solid).disabled(state.addOpts.format != "7z")
                         Picker("", selection: $state.addOpts.solidSize) {
                             ForEach(solidSizes, id: \.self) { Text($0) }
-                        }.pickerStyle(.menu).frame(width: 120).disabled(!state.addOpts.solid || state.addOpts.format != "7z")
+                        }.pickerStyle(.menu).frame(width: 110).disabled(!state.addOpts.solid || state.addOpts.format != "7z")
                         Text("Threads:").gridColumnAlignment(.leading)
                         Stepper(value: $state.addOpts.threads, in: 0...32) {
                             Text(state.addOpts.threads == 0 ? "Auto" : "\(state.addOpts.threads)").frame(width: 60, alignment: .leading)
@@ -1398,7 +1424,7 @@ struct AddSheet: View {
                     }
                     GridRow {
                         Text("Split volumes size:")
-                        TextField("ex: 700m, 4.7g (empty = none)", text: $state.addOpts.splitSize).textFieldStyle(.roundedBorder).frame(width: 190)
+                        TextField("ex: 700m, 4.7g (empty = none)", text: $state.addOpts.splitSize).textFieldStyle(.roundedBorder).frame(width: 175)
                         Toggle("Delete files after", isOn: $state.addOpts.deleteAfter).font(.caption)
                     }
                     GridRow {
@@ -1439,7 +1465,7 @@ struct AddSheet: View {
 
             HStack {
                 Text("Command preview:").font(.caption).foregroundStyle(.secondary)
-                Text(preview).font(.caption).monospaced().lineLimit(2).foregroundStyle(.secondary)
+                Text(preview).font(.caption).monospaced().lineLimit(4).fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary)
                 Spacer()
             }
 
@@ -1452,7 +1478,7 @@ struct AddSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 760)
+        .frame(width: 860)
         .onChange(of: state.addOpts.format) { _, new in
             if !methods(for: new).contains(state.addOpts.method) { state.addOpts.method = methods(for: new).first ?? "Copy" }
             if !dictSizes(for: new).contains(state.addOpts.dictionarySize) { state.addOpts.dictionarySize = dictSizes(for: new).contains("32m") ? "32m" : dictSizes(for: new).first ?? "32m" }

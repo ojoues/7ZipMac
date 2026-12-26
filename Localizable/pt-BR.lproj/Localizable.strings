@@ -40,7 +40,7 @@
 "Word size:" = "Tamanho da palavra:";
 "Solid block" = "Bloco sólido";
 "Threads:" = "Threads:";
-"Split volumes size:" = "Tamanho dos volumes divididos:";
+"Split volumes size:" = "Tamanho dos volumes:";
 "Delete files after" = "Excluir arquivos após compactar";
 "Parameters:" = "Parâmetros:";
 "Encryption" = "Criptografia";
