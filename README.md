@@ -24,6 +24,21 @@ Formatos suportados = os que o seu `7z` instalado lista/extrai (`7z l`, `7z x`, 
 
 ## Instalar
 
+### Opção 1 — Baixar o `.app` pronto (sem compilar)
+
+Baixe **`7-Zip-macOS.zip`** na página de
+[Releases](https://github.com/ojoues/7ZipMac/releases/latest), descompacte,
+arraste `7-Zip.app` para `/Applications` e abra-o com **clique direito → Abrir**
+na primeira vez (o app tem assinatura ad-hoc local; o Gatekeeper pode avisar).
+
+Para ativar as opções no menu do botão direito do Finder, rode na pasta descompactada:
+
+```bash
+./install.sh
+```
+
+### Opção 2 — Compilar do código-fonte
+
 ```bash
 git clone https://github.com/ojoues/7ZipMac.git
 cd 7ZipMac
