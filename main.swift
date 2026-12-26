@@ -845,8 +845,10 @@ final class AppState: ObservableObject {
                 self.archiveEntries = entries
                 self.archiveSelection = []
                 self.archiveInnerFile = inner
-                if entries.isEmpty {
-                    self.archiveError = String(out.suffix(1200))
+                // Se o 7z reportou erro (texto "Error" na saída), sempre mostre o erro
+                let hasError = out.contains("Error") || out.contains("error")
+                if entries.isEmpty && (hasError || out.isEmpty) {
+                    self.archiveError = out.isEmpty ? "Arquivo vazio ou inválido" : String(out.suffix(1200))
                 }
             }
         }
@@ -1003,7 +1005,11 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .padding()
-        .background(WindowAccessor { window in window?.center() })
+        .onAppear {
+            if let window = NSApplication.shared.keyWindow {
+                window.center()
+            }
+        }
         .onChange(of: language) { _, new in
             UserDefaults.standard.set([new], forKey: "AppleLanguages")
             state.langNeedsRestart = true
@@ -1072,14 +1078,10 @@ struct ArchiveBrowserView: View {
             .font(.caption).padding(.horizontal, 8).padding(.vertical, 4)
             .background(Color(nsColor: .controlBackgroundColor))
         }
-        .onAppear {
-            if archiveIsCurrent && state.archiveEntries.isEmpty && !state.archiveLoading && state.archiveError == nil {
-                state.loadArchiveContents()
-            }
-        }
+        .onAppear { }
     }
 
-    var archiveIsCurrent: Bool { state.browsingArchive?.path == archive.path }
+    var isArchiveEmpty: Bool { state.archiveEntries.isEmpty && state.archiveError == nil }
 
     @ViewBuilder var content: some View {
         if state.archiveLoading {
@@ -1087,12 +1089,20 @@ struct ArchiveBrowserView: View {
                 ProgressView().controlSize(.large)
                 Text("Listing archive…")
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let err = state.archiveError, !err.isEmpty, state.archiveEntries.isEmpty {
+        } else if let err = state.archiveError, !err.isEmpty {
+            // Always show the error if set — mesmo que a lista esteja vazia
             ScrollView {
                 Text(err).font(.system(.caption, design: .monospaced)).foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if state.archiveEntries.isEmpty && state.archiveError == nil {
+            // Empty archive — nada dentro, mas sem erro. Mostra mensagem amena.
+            VStack(spacing: 20) {
+                Image(systemName: "doc.on.doc").font(.system(size: 48)).foregroundStyle(.secondary)
+                Text("Este arquivo está vazio ou não contém itens listáveis").font(.headline).multilineTextAlignment(.center)
+                Text("(" + tr("items") + "): 0").font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             Table(state.filteredArchiveEntries, selection: $state.archiveSelection) {
                 TableColumn("Name") { (e: ArchiveEntry) in
@@ -1136,6 +1146,8 @@ struct SevenZipMacApp: App {
             MainView(state: state, runner: state.runner)
                 .environmentObject(state)
         }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(CGSize(width: 860, height: 520))
         // Settings window: macOS adds "Settings…" (Cmd+,) to the app menu
         // (the menu beside the Apple logo while 7-Zip is active).
         Settings {
@@ -1219,24 +1231,6 @@ struct MainView: View {
         .frame(minWidth: 860, minHeight: 520)
         }
       }
-        .onChange(of: state.showHidden) { _, _ in state.load() }
-        .onOpenURL { url in state.handleOpenURLs([url]) }
-        .background(WindowAccessor { window in
-            guard !state.isQuickMode else { return }   // quick window sizes itself in its own onAppear
-            window?.center()
-        })
-        .sheet(isPresented: $state.showAdd) { AddSheet(state: state) }
-        // (archive browsing replaces the file list in-window, see body)
-        .sheet(isPresented: $state.showExtract) { ExtractSheet(state: state) }
-        .sheet(isPresented: $runner.showProgress) {
-            ProgressSheet(runner: runner) {
-                state.load()
-                if state.isQuickMode {
-                    // Service instance: close the app after the progress sheet closes
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
-                }
-            }
-        }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             var urls: [URL] = []
             let group = DispatchGroup()
