@@ -1,9 +1,14 @@
 # 7-Zip para macOS (GUI)
 
-Interface gráfica nativa para macOS que usa o `7z` de linha de comando já instalado
+Interface gráfica nativa para macOS que usa o `7z` de linha de comando
 (p7zip via Homebrew), com visual e fluxo próximos ao 7-Zip do Windows.
 
-![Arquitetura](https://img.shields.io/badge/macOS-Apple%20Silicon-blue) ![7z](https://img.shields.io/badge/usa%20seu-7z%20instalado-green)
+> **Pré-requisito: é necessário ter o [Homebrew](https://brew.sh) instalado na
+> máquina.** Se o `7z` (p7zip) não for encontrado ao abrir, o app pergunta se
+> deseja instalá-lo via Homebrew (`brew install p7zip`) — exige conexão com a
+> internet. Sem Homebrew, instale-o primeiro pelo site oficial.
+
+![Arquitetura](https://img.shields.io/badge/macOS-Apple%20Silicon-blue) ![7z](https://img.shields.io/badge/requer-Homebrew%20%2B%20p7zip-green)
 
 ## Funcionalidades
 
@@ -19,7 +24,10 @@ Formatos suportados = os que o seu `7z` instalado lista/extrai (`7z l`, `7z x`, 
 ## Requisitos
 
 - macOS em Apple Silicon (M1 ou superior)
-- p7zip pelo Homebrew: `brew install p7zip`
+- **Homebrew instalado na máquina** (https://brew.sh) — necessário para o app
+  instalar o motor `7z` caso ele não exista. Se o p7zip não for encontrado na
+  abertura, o app oferece instalar via Homebrew (`brew install p7zip`, exige
+  internet); se preferir instalar manualmente antes, rode `brew install p7zip`.
 - Command Line Tools do Xcode (`xcode-select --install`) — **não** precisa do Xcode completo.
 
 ## Instalar

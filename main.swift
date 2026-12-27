@@ -42,7 +42,15 @@ func find7z() -> String? {
     return nil
 }
 
-let sevenZipPath: String? = find7z()
+var sevenZipPath: String? = find7z()
+
+/// Locates the Homebrew executable, if installed (needed for in-app p7zip install).
+func findBrew() -> String? {
+    for c in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] where FileManager.default.isExecutableFile(atPath: c) {
+        return c
+    }
+    return nil
+}
 
 // MARK: - Language (pt-BR default; literal SwiftUI strings come from Localizable.strings)
 
@@ -323,8 +331,11 @@ final class Runner: ObservableObject {
 
     func run(executable: String, args: [String], cwd: URL? = nil, title: String) {
         startedAt = Date(); finishedAt = nil; pausedAt = nil; pausedDuration = 0; isPaused = false; pausedPIDs = []
-        guard let bin = sevenZipPath else {
-            appendLog("7z não encontrado.\n"); showProgress = !standaloneProgress; finishedOK = false; isRunning = false
+        // `executable` wins when it exists (allows Homebrew install runs);
+        // otherwise fall back to the located 7z binary.
+        let bin = FileManager.default.isExecutableFile(atPath: executable) ? executable : (sevenZipPath ?? executable)
+        guard FileManager.default.isExecutableFile(atPath: bin) else {
+            appendLog("\(executable) não encontrado.\n"); showProgress = !standaloneProgress; finishedOK = false; isRunning = false
             finishedAt = Date()
             onFinished?(false)
             return
@@ -333,10 +344,15 @@ final class Runner: ObservableObject {
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
         if let cwd = cwd { p.currentDirectoryURL = cwd }
+        // GUI launches may lack Homebrew in PATH (brew itself needs it to find ruby etc.)
+        var env = ProcessInfo.processInfo.environment
+        let extraPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = ((env["PATH"] ?? "").isEmpty ? extraPath : "\(env["PATH"]!):\(extraPath)")
+        p.environment = env
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
-        buffer = "$ \(title)\n$ 7z \(args.joined(separator: " "))\n\n"
+        buffer = "$ \(title)\n$ \(bin) \(args.joined(separator: " "))\n\n"
         pendingSegment = ""
         log = buffer
         progress = 0; currentFile = ""; finishedOK = nil; isRunning = true; showProgress = !standaloneProgress
@@ -579,6 +595,44 @@ final class AppState: ObservableObject {
                 }
             }
         }
+        // Missing 7z on a normal launch? Offer the Homebrew install once the
+        // window is up. Quick-service launches run their own op, so skip there.
+        if quickOp == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.promptInstallP7zipIfNeeded()
+            }
+        }
+    }
+
+    /// On launch without a 7z binary: if Homebrew is available, offer to
+    /// install p7zip through it. Without Homebrew there is nothing to run,
+    /// so we leave the status-bar hint (see README requirements).
+    func promptInstallP7zipIfNeeded() {
+        guard sevenZipPath == nil, findBrew() != nil else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "7z não encontrado"
+        alert.informativeText = "O motor de linha de comando do 7-Zip (p7zip) não está instalado nesta máquina. Deseja instalá-lo agora via Homebrew (`brew install p7zip`)? É necessário ter o Homebrew instalado e conexão com a internet."
+        alert.addButton(withTitle: "Instalar via Homebrew")
+        alert.addButton(withTitle: "Agora não")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            installP7zipViaBrew()
+        }
+    }
+
+    func installP7zipViaBrew() {
+        guard let brew = findBrew() else { return }
+        runner.onFinished = { [weak self] ok in
+            guard let self = self else { return }
+            if ok {
+                sevenZipPath = find7z()
+                self.objectWillChange.send()
+                // If the archive browser was showing the "not found" error, reload it.
+                if self.browsingArchive != nil, self.archiveError != nil { self.loadArchiveContents() }
+            }
+        }
+        runner.run(executable: brew, args: ["install", "p7zip"], cwd: nil, title: "Instalar p7zip (Homebrew)")
     }
 
     /// Receives files from Finder (.onOpenURL): batch rapid calls, then
@@ -1367,8 +1421,12 @@ struct MainView: View {
             Spacer()
             if let p = sevenZipPath {
                 Label(p, systemImage: "terminal").font(.caption).foregroundStyle(.secondary).help("7z executable em uso (p7zip)")
+            } else if findBrew() != nil {
+                Label("7z não encontrado", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+                Button("Instalar p7zip via Homebrew") { state.installP7zipViaBrew() }
+                    .font(.caption).controlSize(.small)
             } else {
-                Label("7z não encontrado — instale: brew install p7zip", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+                Label("7z não encontrado — instale o Homebrew e rode: brew install p7zip", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
             }
         }
         .font(.caption)
