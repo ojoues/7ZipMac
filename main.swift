@@ -509,7 +509,7 @@ final class AppState: ObservableObject {
 
     @Published var extractPath: String = ""
     @Published var extractPassword: String = ""
-    @Published var extractOverwrite: String = "Skip existing files"
+    @Published var extractOverwrite: String = "Auto-rename extracted files"
     @Published var extractFullPaths: Bool = true
     @Published var extractTarget: URL? = nil
     @Published var extractFiles: [String] = []   // entries inside the archive (empty = all)
@@ -536,9 +536,11 @@ final class AppState: ObservableObject {
     // Quick service mode (Finder Quick Actions): run op immediately with progress UI
     @Published var isQuickMode = false
     @Published var isQuickAddMode = false   // standalone "Add to Archive" window (no main window behind)
-    private struct QuickItem { var args: [String]; var title: String; var cwd: URL? = nil; var cleanupOnFail: URL? = nil }
+    private struct QuickItem { var args: [String]; var title: String; var cwd: URL? = nil; var cleanupOnFail: URL? = nil; var destDir: URL? = nil }
     private var quickQueue: [QuickItem] = []
     private var currentQuickCleanup: URL? = nil
+    private var currentQuickDest: URL? = nil          // extraction destination (auto-rename)
+    private var currentQuickBefore: Set<String> = []  // dest snapshot taken before the run
 
     init() {
         pathText = currentPath.path
@@ -754,7 +756,7 @@ final class AppState: ObservableObject {
         } else if op == "extract" {
             for f in files where isArchiveURL(f) {
                 let dest = f.deletingLastPathComponent()
-                quickQueue.append(QuickItem(args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aoa", "-o\(dest.path)", f.path], title: "Extract"))
+                quickQueue.append(QuickItem(args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aou", "-o\(dest.path)", f.path], title: "Extract", destDir: dest))
             }
         } else if op == "test" {
             for f in files where isArchiveURL(f) {
@@ -769,6 +771,8 @@ final class AppState: ObservableObject {
         guard let item = quickQueue.first else { return }
         quickQueue.removeFirst()
         currentQuickCleanup = item.cleanupOnFail
+        currentQuickDest = item.destDir
+        currentQuickBefore = item.destDir.map { snapshotFilePaths($0) } ?? []
         runner.run(executable: sevenZipPath ?? "7z", args: item.args, cwd: item.cwd, title: item.title)
     }
 
@@ -780,6 +784,10 @@ final class AppState: ObservableObject {
             return
         }
         currentQuickCleanup = nil
+        if let dest = currentQuickDest {
+            applyAutoRename(dest: dest, before: currentQuickBefore)
+            currentQuickDest = nil; currentQuickBefore = []
+        }
         if !quickQueue.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.startNextQuick() }
         }
@@ -982,6 +990,58 @@ final class AppState: ObservableObject {
         runner.run(executable: sevenZipPath ?? "7z", args: args, cwd: currentPath, title: "Add to Archive")
     }
 
+    // MARK: Auto-rename on extract ("arquivo (1).ext" instead of overwriting)
+    // 7z -aou renames collisions appending _1, _2…; we convert those to the
+    // Finder-style " (1)", " (2)" naming, but only for files created by this
+    // extraction whose base name already existed in the destination folder.
+
+    func snapshotFilePaths(_ dir: URL) -> Set<String> {
+        var result: Set<String> = []
+        if let en = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey]) {
+            for case let u as URL in en { result.insert(u.path) }
+        }
+        return result
+    }
+
+    func applyAutoRename(dest: URL, before: Set<String>) {
+        let newFiles = snapshotFilePaths(dest).subtracting(before)
+        for path in newFiles.sorted() {
+            let url = URL(fileURLWithPath: path)
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            let ext = url.pathExtension
+            var stem = url.deletingPathExtension().lastPathComponent
+            guard let m = stem.range(of: #"_\d+$"#, options: .regularExpression),
+                  let num = Int(stem[m].dropFirst()), num >= 1 else { continue }
+            stem = String(stem[..<m.lowerBound])
+            let baseName = ext.isEmpty ? stem : "\(stem).\(ext)"
+            let basePath = url.deletingLastPathComponent().appendingPathComponent(baseName).path
+            guard before.contains(basePath) else { continue }  // only true collisions
+            var k = 1, target = url
+            while true {
+                let cand = url.deletingLastPathComponent()
+                    .appendingPathComponent(ext.isEmpty ? "\(stem) (\(k))" : "\(stem) (\(k)).\(ext)")
+                if !FileManager.default.fileExists(atPath: cand.path) { target = cand; break }
+                k += 1
+            }
+            try? FileManager.default.moveItem(at: url, to: target)
+        }
+    }
+
+    /// Runs an extraction; on success converts 7z's _N suffixes to " (N)".
+    func runExtract(args: [String], dest: URL, title: String, autoRename: Bool) {
+        let before = autoRename ? snapshotFilePaths(dest) : []
+        runner.onFinished = { [weak self] ok in
+            guard let self = self else { return }
+            self.runner.onFinished = nil
+            if ok {
+                if autoRename { self.applyAutoRename(dest: dest, before: before) }
+                self.load()
+            }
+        }
+        runner.run(executable: sevenZipPath ?? "7z", args: args, cwd: nil, title: title)
+    }
+
     func startExtract(flat: Bool = false) {
         guard let target = extractTarget else { return }
         showExtract = false
@@ -997,7 +1057,8 @@ final class AppState: ObservableObject {
         args.append("-o\(extractPath)")
         args.append(target.path)
         args.append(contentsOf: extractFiles)   // empty = whole archive
-        runner.run(executable: sevenZipPath ?? "7z", args: args, cwd: nil, title: "Extract")
+        let autoRename = extractOverwrite == "Auto-rename extracted files" || extractOverwrite == "Auto-rename existing files"
+        runExtract(args: args, dest: URL(fileURLWithPath: extractPath), title: "Extract", autoRename: autoRename)
     }
 
     func startTest() {
@@ -1008,7 +1069,9 @@ final class AppState: ObservableObject {
     func extractHere() {
         guard let target = selectedURLs().first(where: isArchiveURL) else { return }
         extractTarget = target; extractPath = currentPath.path
-        runner.run(executable: sevenZipPath ?? "7z", args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aoa", "-o\(currentPath.path)", target.path], cwd: nil, title: "Extract Here")
+        // -aou: never overwrite; collisions become "_1" (converted to " (1)" after)
+        runExtract(args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aou", "-o\(currentPath.path)", target.path],
+                   dest: currentPath, title: "Extract Here", autoRename: true)
     }
 
     func deleteSelected() {
@@ -1399,7 +1462,7 @@ struct MainView: View {
                 Button("Open") { state.navigate(to: item.url) }
                 Button("Add to Archive…") { state.openAdd(files: [item.url]) }
             } else if item.isArchive {
-                Button("Extract Here") { state.extractTarget = item.url; state.extractPath = state.currentPath.path; state.runner.run(executable: sevenZipPath ?? "7z", args: ["x","-y","-bsp1","-sccUTF-8","-aoa","-o\(state.currentPath.path)", item.url.path], cwd: nil, title: "Extract Here") }
+                Button("Extract Here") { state.extractTarget = item.url; state.extractPath = state.currentPath.path; state.runExtract(args: ["x","-y","-bsp1","-sccUTF-8","-aou","-o\(state.currentPath.path)", item.url.path], dest: state.currentPath, title: "Extract Here", autoRename: true) }
                 Button("Extract to…") { state.openExtract(for: item.url) }
                 Button("Test") { state.extractTarget = item.url; state.startTest() }
                 Button("Add to Archive…") { state.openAdd(files: [item.url]) }
@@ -1740,6 +1803,14 @@ struct ProgressContentView: View {
                 }
             }
             .padding(16).frame(width: 680)
+        }
+        // Auto-close shortly after a successful finish (errors stay open
+        // so the log can be read; the Close button still works anytime).
+        .onChange(of: runner.finishedOK) { _, ok in
+            guard ok == true else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                if runner.finishedOK == true, !runner.isRunning { onClose() }
+            }
         }
     }
 
