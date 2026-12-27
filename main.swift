@@ -567,6 +567,12 @@ final class AppState: ObservableObject {
                         self?.startQuickOperation(op, files: urls)
                     }
                 }
+            } else if urls.count == 1, isArchiveURL(urls[0]) {
+                // Launched via Finder double-click on a single archive file.
+                // Open the in-archive browser immediately (before the first
+                // render) so the window shows the archive's files instead of
+                // flashing the file-manager home screen first.
+                openArchive(urls[0])
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                     self?.handleOpenURLs(urls)
@@ -588,6 +594,14 @@ final class AppState: ObservableObject {
         load()
         selection = Set(pendingOpen)
         openWorkItem?.cancel()
+        // Single archive file: open the in-archive browser immediately
+        // (no 0.35s delay), so the archive view appears without waiting.
+        if pendingOpen.count == 1, isArchiveURL(pendingOpen[0]) {
+            let url = pendingOpen[0]
+            pendingOpen = []
+            openArchive(url)
+            return
+        }
         let work = DispatchWorkItem { [weak self] in
             guard let self = self, !self.pendingOpen.isEmpty else { return }
             let pending = self.pendingOpen
@@ -1145,6 +1159,11 @@ struct SevenZipMacApp: App {
         WindowGroup {
             MainView(state: state, runner: state.runner)
                 .environmentObject(state)
+                .onOpenURL { url in
+                    // Finder double-click / `open -a 7-Zip.app file.7z` delivers
+                    // the file here (Apple Event), not via argv.
+                    state.handleOpenURLs([url])
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(CGSize(width: 860, height: 520))
