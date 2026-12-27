@@ -761,14 +761,23 @@ final class AppState: ObservableObject {
                 quickQueue.append(QuickItem(args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aou", "-o\(dest.path)", f.path], title: "Extract", destDir: dest))
             }
         } else if op == "extract-folder" {
-            // Extract into a new folder named after the archive (stem),
-            // next to the archive itself. Compound .tar.* strips both parts.
+            // Extract into a NEW folder named after the archive (stem), next
+            // to the archive itself. Compound .tar.* strips both parts. If
+            // that folder (or file) already exists, use "stem (1)", (2), …
             for f in files where isArchiveURL(f) {
                 var stem = f.deletingPathExtension().lastPathComponent
                 let lower = stem.lowercased()
                 if lower.hasSuffix(".tar") { stem = String(stem.dropLast(4)) }
                 if stem.isEmpty { stem = "Archive" }
-                let dest = f.deletingLastPathComponent().appendingPathComponent(stem)
+                let parent = f.deletingLastPathComponent()
+                var dest = parent.appendingPathComponent(stem)
+                var n = 1
+                while FileManager.default.fileExists(atPath: dest.path) {
+                    dest = parent.appendingPathComponent("\(stem) (\(n))")
+                    n += 1
+                }
+                // Create now so a second archive with the same stem bumps to (1) too.
+                try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
                 quickQueue.append(QuickItem(args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aou", "-o\(dest.path)", f.path], title: "Extract", destDir: dest))
             }
         } else if op == "test" {

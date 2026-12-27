@@ -150,9 +150,16 @@ class FinderSyncExtension: FIFinderSync {
             var stem = a.deletingPathExtension().lastPathComponent
             if stem.lowercased().hasSuffix(".tar") { stem = String(stem.dropLast(4)) }
             if stem.isEmpty { stem = "Archive" }
-            let dest = a.deletingLastPathComponent().appendingPathComponent(stem)
+            let parent = a.deletingLastPathComponent()
+            var dest = parent.appendingPathComponent(stem)
+            var n = 1
+            while FileManager.default.fileExists(atPath: dest.path) {
+                dest = parent.appendingPathComponent("\(stem) (\(n))")
+                n += 1
+            }
+            try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
             run7z(args: ["x", "-y", "-bsp1", "-aou", "-o\(dest.path)", a.path],
-                  successMsg: "Extraido para: \(stem)/")
+                  successMsg: "Extraido para: \(dest.lastPathComponent)/")
         }
     }
 
