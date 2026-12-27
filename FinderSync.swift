@@ -93,6 +93,7 @@ class FinderSyncExtension: FIFinderSync {
         subMenu.addItem(.separator())
         if hasArchive {
             add("Extrair Aqui", #selector(extractHere(_:)))
+            add("Extrair para Pasta", #selector(extractToFolder(_:)))
             add("Testar Arquivo", #selector(testArchive(_:)))
             subMenu.addItem(.separator())
         }
@@ -137,8 +138,21 @@ class FinderSyncExtension: FIFinderSync {
         guard !archives.isEmpty else { return }
         for a in archives {
             let dest = a.deletingLastPathComponent()
-            run7z(args: ["x", "-y", "-bsp1", "-aoa", "-o\(dest.path)", a.path],
+            run7z(args: ["x", "-y", "-bsp1", "-aou", "-o\(dest.path)", a.path],
                   successMsg: "Extraido: \(a.lastPathComponent)")
+        }
+    }
+
+    @objc func extractToFolder(_ sender: NSMenuItem) {
+        let archives = urls(from: sender).filter { archiveExts.contains($0.pathExtension.lowercased()) }
+        guard !archives.isEmpty else { return }
+        for a in archives {
+            var stem = a.deletingPathExtension().lastPathComponent
+            if stem.lowercased().hasSuffix(".tar") { stem = String(stem.dropLast(4)) }
+            if stem.isEmpty { stem = "Archive" }
+            let dest = a.deletingLastPathComponent().appendingPathComponent(stem)
+            run7z(args: ["x", "-y", "-bsp1", "-aou", "-o\(dest.path)", a.path],
+                  successMsg: "Extraido para: \(stem)/")
         }
     }
 

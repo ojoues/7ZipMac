@@ -15,7 +15,7 @@ Interface gráfica nativa para macOS que usa o `7z` de linha de comando
 - **Gerenciador de arquivos** estilo 7zFM: toolbar (Adicionar, Extrair, Testar, Copiar, Mover, Excluir), barra de caminho, histórico, busca e lista com ícone/tamanho/data/tipo. Suporta arrastar arquivos para a janela.
 - **Adicionar ao Arquivo** configurável: formato (7z, zip, tar, gzip, bzip2, xz, wim), nível de compressão, método, dicionário, palavra, bloco sólido, threads, divisão em volumes, modo de atualização, parâmetros livres, senha e criptografia de nomes (`-mhe=on`), com prévia do comando executado.
 - **Navegar dentro do arquivo compactado** sem descompactar: ao abrir um arquivo, o conteúdo é listado (nome, tamanho, compactado, data, método, criptografado, campo de senha). Permite extrair tudo, só os itens selecionados, testar, e abrir um item com duplo clique. Em `.tar.gz`/`.tgz` ele desce automaticamente para dentro do `.tar`.
-- **Menu do botão direito no Finder** (Serviços/Ações Rápidas): *Adicionar ao Arquivo…*, *Comprimir para .7z*, *Comprimir para .zip*, *Extrair Aqui* e *Testar Arquivo*, via uma extensão FinderSync embutida no app.
+- **Menu do botão direito no Finder** (Serviços/Ações Rápidas): *Adicionar ao Arquivo…*, *Comprimir para .7z*, *Comprimir para .zip*, *Extrair Aqui*, *Extrair para Pasta* (cria uma pasta com o nome do arquivo compactado e coloca o conteúdo dentro) e *Testar Arquivo*, via uma extensão FinderSync embutida no app.
 - **Tela de progresso**: barra e percentual, arquivo atual, log sequencial do percentual, tempo decorrido, estimativa do restante, botões **Pausar/Continuar** (para o processo real do `7z`) e **Cancelar**.
 - **Idioma**: português (Brasil) por padrão e inglês, em Ajustes (`⌘,`) no menu do app.
 

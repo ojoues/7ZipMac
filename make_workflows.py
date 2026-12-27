@@ -47,6 +47,9 @@ SCRIPTS = {
     "7-Zip: Extrair Aqui": (
         "public.data",
         '/usr/bin/open -n -a "/Applications/7-Zip.app" --args --quick-extract "$@"\n'),
+    "7-Zip: Extrair para Pasta": (
+        "public.data",
+        '/usr/bin/open -n -a "/Applications/7-Zip.app" --args --quick-extract-folder "$@"\n'),
     "7-Zip: Testar Arquivo": (
         "public.data",
         '/usr/bin/open -n -a "/Applications/7-Zip.app" --args --quick-test "$@"\n'),

@@ -550,11 +550,13 @@ final class AppState: ObservableObject {
         let rawArgs = Array(CommandLine.arguments.dropFirst())
         var fileArgs: [String] = []
         var quickOp: String? = nil
-        if let idx = rawArgs.firstIndex(where: { $0.hasPrefix("--quick-compress") || $0 == "--quick-extract" || $0 == "--quick-test" || $0 == "--quick-add" }) {
+        if let idx = rawArgs.firstIndex(where: { $0.hasPrefix("--quick-compress") || $0 == "--quick-extract" || $0 == "--quick-extract-folder" || $0 == "--quick-test" || $0 == "--quick-add" }) {
             let a = rawArgs[idx]
             if a.hasPrefix("--quick-compress") {
                 let fmt = a.split(separator: "=", maxSplits: 1).last.map(String.init) ?? "7z"
                 quickOp = "compress:\(fmt.isEmpty ? "7z" : fmt)"
+            } else if a == "--quick-extract-folder" {
+                quickOp = "extract-folder"
             } else if a == "--quick-extract" {
                 quickOp = "extract"
             } else if a == "--quick-add" {
@@ -756,6 +758,17 @@ final class AppState: ObservableObject {
         } else if op == "extract" {
             for f in files where isArchiveURL(f) {
                 let dest = f.deletingLastPathComponent()
+                quickQueue.append(QuickItem(args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aou", "-o\(dest.path)", f.path], title: "Extract", destDir: dest))
+            }
+        } else if op == "extract-folder" {
+            // Extract into a new folder named after the archive (stem),
+            // next to the archive itself. Compound .tar.* strips both parts.
+            for f in files where isArchiveURL(f) {
+                var stem = f.deletingPathExtension().lastPathComponent
+                let lower = stem.lowercased()
+                if lower.hasSuffix(".tar") { stem = String(stem.dropLast(4)) }
+                if stem.isEmpty { stem = "Archive" }
+                let dest = f.deletingLastPathComponent().appendingPathComponent(stem)
                 quickQueue.append(QuickItem(args: ["x", "-y", "-bsp1", "-sccUTF-8", "-aou", "-o\(dest.path)", f.path], title: "Extract", destDir: dest))
             }
         } else if op == "test" {
@@ -1806,11 +1819,19 @@ struct ProgressContentView: View {
         }
         // Auto-close shortly after a successful finish (errors stay open
         // so the log can be read; the Close button still works anytime).
+        // onAppear covers tiny archives that finish before the first render
+        // (finishedOK already true => onChange would never fire).
         .onChange(of: runner.finishedOK) { _, ok in
-            guard ok == true else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                if runner.finishedOK == true, !runner.isRunning { onClose() }
-            }
+            if ok == true { scheduleAutoClose() }
+        }
+        .onAppear {
+            if runner.finishedOK == true { scheduleAutoClose() }
+        }
+    }
+
+    private func scheduleAutoClose() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            if runner.finishedOK == true, !runner.isRunning { onClose() }
         }
     }
 
