@@ -8,7 +8,7 @@ Interface gráfica nativa para macOS que usa o `7z` de linha de comando
 > deseja instalá-lo via Homebrew (`brew install p7zip`) — exige conexão com a
 > internet. Sem Homebrew, instale-o primeiro pelo site oficial.
 
-![Arquitetura](https://img.shields.io/badge/macOS-Apple%20Silicon-blue) ![7z](https://img.shields.io/badge/requer-Homebrew%20%2B%20p7zip-green)
+![Arquitetura](https://img.shields.io/badge/macOS-Apple%20Silicon%20%2B%20Intel%20(universal)-blue) ![7z](https://img.shields.io/badge/requer-Homebrew%20%2B%20p7zip-green)
 
 ## Funcionalidades
 
@@ -23,7 +23,8 @@ Formatos suportados = os que o seu `7z` instalado lista/extrai (`7z l`, `7z x`, 
 
 ## Requisitos
 
-- macOS em Apple Silicon (M1 ou superior)
+- macOS 14 ou superior, em Apple Silicon **ou Intel** (o `.app` é um binário
+  universal arm64 + x86_64 — o mesmo download funciona nos dois)
 - **Homebrew instalado na máquina** (https://brew.sh) — necessário para o app
   instalar o motor `7z` caso ele não exista. Se o p7zip não for encontrado na
   abertura, o app oferece instalar via Homebrew (`brew install p7zip`, exige
