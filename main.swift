@@ -906,7 +906,9 @@ final class AppState: ObservableObject {
         archiveLoading = true
         archiveError = nil
         archiveInnerFile = nil
-        archiveFolder = ""
+        // NOTE: archiveFolder intentionally preserved (reset only on
+        // openArchive/closeArchive) so reloads after e.g. deleting an
+        // entry stay in the folder being browsed.
         let pw = archivePassword
         DispatchQueue.global(qos: .userInitiated).async {
             func listFile(_ path: String) -> String {
@@ -1041,6 +1043,100 @@ final class AppState: ObservableObject {
         extractPath = arch.deletingLastPathComponent().path
         extractPassword = archivePassword
         showExtract = true
+    }
+
+    /// All real entries under an entry (itself if a file; everything beneath
+    /// it if a folder — works for explicit and synthesized folder entries).
+    func entriesUnder(_ entry: ArchiveEntry) -> [ArchiveEntry] {
+        if !entry.isFolder { return [entry] }
+        var folder = entry.path.replacingOccurrences(of: "\\", with: "/")
+        while folder.hasSuffix("/") && folder.count > 1 { folder.removeLast() }
+        return archiveEntries.filter {
+            let p = $0.path.replacingOccurrences(of: "\\", with: "/")
+            return p == folder || p.hasPrefix(folder + "/")
+        }
+    }
+
+    /// Extract just this entry (or a folder's whole contents) next to the archive.
+    func extractEntryHere(_ entry: ArchiveEntry) {
+        guard browsingArchive != nil, sevenZipPath != nil else { return }
+        let arch = effectiveArchive()
+        let dest = arch.deletingLastPathComponent()
+        var args = ["x", "-y", "-bsp1", "-sccUTF-8", "-aou", "-o\(dest.path)"]
+        if !archivePassword.isEmpty { args.append("-p\(archivePassword)") }
+        args.append(arch.path)
+        args.append(contentsOf: entriesUnder(entry).filter { !$0.isFolder }.map { $0.path })
+        runExtract(args: args, dest: dest, title: "Extract", autoRename: true)
+    }
+
+    func testArchiveEntry(_ entry: ArchiveEntry) {
+        guard browsingArchive != nil, sevenZipPath != nil else { return }
+        var args = ["t", "-y", "-bsp1", "-sccUTF-8"]
+        if !archivePassword.isEmpty { args.append("-p\(archivePassword)") }
+        args.append(effectiveArchive().path)
+        if !entry.isFolder { args.append(entry.path) }  // folder: test whole archive
+        runner.run(executable: sevenZipPath ?? "7z", args: args, cwd: nil, title: "Test")
+    }
+
+    func copyArchiveEntryPath(_ entry: ArchiveEntry) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(entry.path, forType: .string)
+    }
+
+    func showArchiveEntryInfo(_ entry: ArchiveEntry) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = entry.name
+        alert.informativeText = """
+        Caminho: \(entry.path)
+        Tipo: \(entry.isFolder ? "Pasta" : "Arquivo")
+        Tamanho: \(entry.isFolder ? "—" : humanSize(entry.size))
+        Compactado: \(entry.isFolder ? "—" : humanSize(entry.packed))
+        Modificado: \(entry.modified.isEmpty ? "—" : entry.modified)
+        Método: \(entry.method.isEmpty ? "—" : entry.method)
+        Criptografado: \(entry.encrypted ? "Sim" : "Não")
+        """
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    /// Remove just this entry (or a folder and everything under it) from the
+    /// archive itself, with confirmation. Not available inside wrapped
+    /// .tar.gz-style archives, whose inner file is only a temporary copy.
+    func deleteArchiveEntry(_ entry: ArchiveEntry) {
+        guard browsingArchive != nil, sevenZipPath != nil,
+              let arch = browsingArchive else { return }
+        if archiveInnerFile != nil {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Exclusão não disponível"
+            alert.informativeText = "Não é possível excluir itens dentro de um arquivo compactado duplo (ex.: .tar.gz) sem recompactá-lo. Extraia, remova o arquivo e compacte novamente."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        let targets = entriesUnder(entry)
+        let fileCount = targets.filter { !$0.isFolder }.count
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Excluir do arquivo?"
+        alert.informativeText = entry.isFolder
+            ? "Remover a pasta \"\(entry.name)\" e seus \(fileCount) arquivo(s) do archive \"\(arch.lastPathComponent)\"? Esta ação modifica o archive e não pode ser desfeita."
+            : "Remover \"\(entry.name)\" do archive \"\(arch.lastPathComponent)\"? Esta ação modifica o archive e não pode ser desfeita."
+        alert.addButton(withTitle: "Excluir")
+        alert.addButton(withTitle: "Cancelar")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var args = ["d", "-y"]
+        if !archivePassword.isEmpty { args.append("-p\(archivePassword)") }
+        args.append(arch.path)
+        args.append(contentsOf: targets.map { $0.path })
+        runner.onFinished = { [weak self] ok in
+            guard let self = self else { return }
+            self.runner.onFinished = nil
+            if ok { self.loadArchiveContents() }
+        }
+        runner.run(executable: sevenZipPath ?? "7z", args: args, cwd: nil, title: "Delete")
     }
 
     /// Double-click an entry: folders navigate into them; files extract
@@ -1347,12 +1443,15 @@ struct ArchiveBrowserView: View {
                     }
                     .onTapGesture(count: 2) { state.openArchiveEntry(e) }
                     .contextMenu {
-                        if e.isFolder {
-                            Button("Open") { state.openArchiveEntry(e) }
-                        } else {
-                            Button("Open") { state.openArchiveEntry(e) }
-                            Button("Extract Selected…") { state.archiveSelection = [e.id]; state.extractFromBrowser(selectedOnly: true) }
-                        }
+                        Button("Open") { state.openArchiveEntry(e) }
+                        Button("Extract Selected…") { state.archiveSelection = [e.id]; state.extractFromBrowser(selectedOnly: true) }
+                        Button("Extract Here") { state.extractEntryHere(e) }
+                        Divider()
+                        Button("Test") { state.testArchiveEntry(e) }
+                        Button("Copy Path") { state.copyArchiveEntryPath(e) }
+                        Button("Get Info") { state.showArchiveEntryInfo(e) }
+                        Divider()
+                        Button("Delete…") { state.deleteArchiveEntry(e) }
                     }
                 }.width(min: 260, ideal: 420)
                 TableColumn("Size") { (e: ArchiveEntry) in
