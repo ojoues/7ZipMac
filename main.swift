@@ -78,7 +78,7 @@ func tr(_ en: String) -> String {
         "Packed": "Compactado", "Method": "Método", "Open": "Abrir",
         "item(s)": "item(ns)", "Delete": "Excluir", "Cancel": "Cancelar",
         "Pause": "Pausar", "Resume": "Continuar", "Paused": "Pausado",
-        "Elapsed": "Decorrido", "Remaining": "Restante",
+        "Elapsed": "Decorrido", "Remaining": "Restante", "Up": "Subir",
     ]
     return pt[en] ?? en
 }
@@ -523,6 +523,7 @@ final class AppState: ObservableObject {
     @Published var archivePassword: String = ""
     @Published var archiveSearch: String = ""
     @Published var archiveInnerFile: URL? = nil   // set when we descend into teste.tar inside teste.tar.gz
+    @Published var archiveFolder: String = ""     // current folder inside the archive ("" = root, "/" separators)
     @Published var langNeedsRestart = false
 
     func effectiveArchive() -> URL { archiveInnerFile ?? browsingArchive ?? URL(fileURLWithPath: "/") }
@@ -867,6 +868,7 @@ final class AppState: ObservableObject {
         archiveError = nil
         archivePassword = ""
         archiveSearch = ""
+        archiveFolder = ""
         loadArchiveContents()
     }
 
@@ -876,7 +878,24 @@ final class AppState: ObservableObject {
         archiveEntries = []
         archiveSelection = []
         archiveError = nil
+        archiveFolder = ""
         load()
+    }
+
+    func enterArchiveFolder(_ path: String) {
+        var p = path.replacingOccurrences(of: "\\", with: "/")
+        while p.hasSuffix("/") && p.count > 1 { p.removeLast() }
+        archiveFolder = p
+        archiveSelection = []
+    }
+
+    func leaveArchiveFolder() {
+        if let idx = archiveFolder.lastIndex(of: "/") {
+            archiveFolder = String(archiveFolder[..<idx])
+        } else {
+            archiveFolder = ""
+        }
+        archiveSelection = []
     }
 
     func loadArchiveContents() {
@@ -887,6 +906,7 @@ final class AppState: ObservableObject {
         archiveLoading = true
         archiveError = nil
         archiveInnerFile = nil
+        archiveFolder = ""
         let pw = archivePassword
         DispatchQueue.global(qos: .userInitiated).async {
             func listFile(_ path: String) -> String {
@@ -952,15 +972,52 @@ final class AppState: ObservableObject {
         }
     }
 
-    var filteredArchiveEntries: [ArchiveEntry] {
-        var list = archiveEntries
-        if !archiveSearch.isEmpty {
-            list = list.filter { $0.path.localizedCaseInsensitiveContains(archiveSearch) }
+    /// Entries directly inside `archiveFolder`: immediate subfolders
+    /// (synthesized from deeper paths when the archive has no explicit
+    /// folder entries) plus files at this level. Deeper items stay hidden
+    /// until the user navigates into their folder.
+    var visibleArchiveEntries: [ArchiveEntry] {
+        let prefix = archiveFolder.isEmpty ? "" : archiveFolder + "/"
+        var folders: [String: ArchiveEntry] = [:]
+        var files: [ArchiveEntry] = []
+        for e in archiveEntries {
+            var p = e.path.replacingOccurrences(of: "\\", with: "/")
+            while p.hasSuffix("/") && p.count > 1 { p.removeLast() }
+            guard p.hasPrefix(prefix), p.count > prefix.count else { continue }
+            let rest = String(p.dropFirst(prefix.count))
+            let comps = rest.split(separator: "/")
+            guard let first = comps.first else { continue }
+            let folderPath = prefix + String(first)
+            if comps.count > 1 {
+                if folders[folderPath] == nil {
+                    folders[folderPath] = ArchiveEntry(id: folderPath, path: folderPath, isFolder: true)
+                }
+            } else if e.isFolder {
+                // Explicit folder entry: keep its metadata.
+                folders[folderPath] = ArchiveEntry(id: folderPath, path: folderPath, isFolder: true,
+                                                   size: e.size, packed: e.packed, modified: e.modified,
+                                                   method: e.method, encrypted: e.encrypted)
+            } else {
+                files.append(e)
+            }
         }
-        return list.sorted {
+        return (Array(folders.values) + files).sorted {
             if $0.isFolder != $1.isFolder { return $0.isFolder && !$1.isFolder }
-            return $0.path.localizedCaseInsensitiveCompare($1.path) == .orderedAscending
+            return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
+    }
+
+    var filteredArchiveEntries: [ArchiveEntry] {
+        if !archiveSearch.isEmpty {
+            // Searching stays global/flat so any match in the tree is findable.
+            return archiveEntries
+                .filter { $0.path.localizedCaseInsensitiveContains(archiveSearch) }
+                .sorted {
+                    if $0.isFolder != $1.isFolder { return $0.isFolder && !$1.isFolder }
+                    return $0.path.localizedCaseInsensitiveCompare($1.path) == .orderedAscending
+                }
+        }
+        return visibleArchiveEntries
     }
 
     func extractFromBrowser(selectedOnly: Bool) {
@@ -968,16 +1025,32 @@ final class AppState: ObservableObject {
         let arch = effectiveArchive()
         extractTarget = arch
         extractFiles = selectedOnly
-            ? archiveEntries.filter { archiveSelection.contains($0.id) && !$0.isFolder }.map { $0.path }
+            ? archiveEntries.filter { e in
+                guard !e.isFolder else { return false }
+                if archiveSelection.contains(e.id) { return true }
+                // A selected folder (real or synthesized navigation entry)
+                // extracts everything under it.
+                let p = e.path.replacingOccurrences(of: "\\", with: "/")
+                return archiveSelection.contains { sel in
+                    var s = sel.replacingOccurrences(of: "\\", with: "/")
+                    while s.hasSuffix("/") && s.count > 1 { s.removeLast() }
+                    return p.hasPrefix(s + "/")
+                }
+            }.map { $0.path }
             : []
         extractPath = arch.deletingLastPathComponent().path
         extractPassword = archivePassword
         showExtract = true
     }
 
-    /// Double-click an entry: extract just it to a temp folder and open it.
+    /// Double-click an entry: folders navigate into them; files extract
+    /// just that entry to a temp folder and open it.
     func openArchiveEntry(_ entry: ArchiveEntry) {
-        guard browsingArchive != nil, let bin = sevenZipPath, !entry.isFolder else { return }
+        if entry.isFolder {
+            enterArchiveFolder(entry.path)
+            return
+        }
+        guard browsingArchive != nil, let bin = sevenZipPath else { return }
         let arch = effectiveArchive()
         let pw = archivePassword
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1207,6 +1280,13 @@ struct ArchiveBrowserView: View {
             HStack(spacing: 8) {
                 Button("Test") { state.extractTarget = archive; state.runner.run(executable: sevenZipPath ?? "7z", args: ["t", "-y", "-bsp1", "-sccUTF-8"] + (state.archivePassword.isEmpty ? [] : ["-p\(state.archivePassword)"]) + [state.effectiveArchive().path], cwd: nil, title: "Test") }
                     .disabled(state.archiveEntries.isEmpty || state.archiveLoading)
+                if !state.archiveFolder.isEmpty, state.archiveSearch.isEmpty {
+                    Button { state.leaveArchiveFolder() } label: {
+                        Label(tr("Up"), systemImage: "arrow.up")
+                    }
+                    Text("/" + state.archiveFolder + "/")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
                 Button("Extract Selected…") { state.extractFromBrowser(selectedOnly: true) }
                     .disabled(state.archiveSelection.isEmpty)
@@ -1261,12 +1341,15 @@ struct ArchiveBrowserView: View {
                 TableColumn("Name") { (e: ArchiveEntry) in
                     HStack(spacing: 6) {
                         Image(systemName: e.isFolder ? "folder.fill" : "doc").foregroundStyle(e.isFolder ? .orange : .secondary)
-                        Text(e.path).lineLimit(1)
+                        // Navigating: show just the name; global search: full path.
+                        Text(state.archiveSearch.isEmpty ? e.name : e.path).lineLimit(1)
                         if e.encrypted { Image(systemName: "lock.fill").foregroundStyle(.secondary).help("Encrypted") }
                     }
                     .onTapGesture(count: 2) { state.openArchiveEntry(e) }
                     .contextMenu {
-                        if !e.isFolder {
+                        if e.isFolder {
+                            Button("Open") { state.openArchiveEntry(e) }
+                        } else {
                             Button("Open") { state.openArchiveEntry(e) }
                             Button("Extract Selected…") { state.archiveSelection = [e.id]; state.extractFromBrowser(selectedOnly: true) }
                         }
