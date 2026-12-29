@@ -32,17 +32,21 @@ d=$(dirname "$1"); n=$(basename "$1")
 case "$n" in *.*) stem=${n%.*};; *) stem="$n";; esac
 '''.strip()
 
+# Compression services also accept folders (public.directory) — with only
+# public.data, Finder hides them entirely when a folder is selected.
+FILE_OR_FOLDER = ["public.data", "public.directory"]
+
 SCRIPTS = {
     "7-Zip: Adicionar ao Arquivo...": (
-        "public.data",
+        FILE_OR_FOLDER,
         '/usr/bin/open -n -a "/Applications/7-Zip.app" --args --quick-add "$@"\n'),
     # Quick ops run inside the app (-n = new instance so --args are honoured even if
     # the app is already running) so the progress window shows elapsed/ETA/pause/cancel.
     "7-Zip: Comprimir para .7z": (
-        "public.data",
+        FILE_OR_FOLDER,
         '/usr/bin/open -n -a "/Applications/7-Zip.app" --args --quick-compress=7z "$@"\n'),
     "7-Zip: Comprimir para .zip": (
-        "public.data",
+        FILE_OR_FOLDER,
         '/usr/bin/open -n -a "/Applications/7-Zip.app" --args --quick-compress=zip "$@"\n'),
     "7-Zip: Extrair Aqui": (
         "public.data",
@@ -72,7 +76,7 @@ def make_workflow(name, uti, script):
             "NSMenuItem": {"default": name},
             "NSMessage": "runWorkflowAsService",
             "NSRequiredContext": {"NSApplicationIdentifier": "com.apple.finder"},
-            "NSSendFileTypes": [uti],
+            "NSSendFileTypes": uti if isinstance(uti, list) else [uti],
         }],
     }
     with open(os.path.join(contents, "Info.plist"), "wb") as f:
